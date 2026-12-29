@@ -1,12 +1,25 @@
 # TODO
 
-Open questions about `calculate-loq` that aren't tracked as GitHub issues yet, plus
-settled decisions recorded so they are not reopened.
+Open questions about `calculate-loq`, plus settled decisions recorded so they are not
+reopened. Last checked against the code and the issue tracker 2026-12-29.
 
-## Decide whether the `notes` column stays in figuresofmerit.csv
+## Open
 
-Moved to matrix-matched_calcurves#38. Since #24 the column holds a closed set of codes,
-plus `fit_error: <detail>` for any other fit failure; the README lists them.
+- **Small real example files for each input format.** matrix-matched_calcurves#40. Only
+  EncyclopeDIA has one; the other reader tests build their input from
+  `data/one_protein.csv`.
+- **`std_sat` in `calculate_uloq`.** The ULOQ is backed off by the plateau's standard
+  deviation, so a noisier plateau gives a lower ULOQ. Not measured on the paper's
+  datasets. Details in `2026_calcurve_paper/docs/diagnostics.md`.
+- **The plateau rule on short curves.** A trilinear fit needs at least 5 distinct levels,
+  and the plateau can hold at most half of them. At exactly 5 levels only a 2-level
+  plateau passes at the default settings. Same write-up.
+
+## Settled: the `notes` column stays in figuresofmerit.csv
+
+Closed in matrix-matched_calcurves#38. The column holds a closed set of codes (#24), plus
+`fit_error: <detail>` for any other fit failure. Since #43 a peptide with no LOD gets
+`no_lod`, so an empty note means a finite LOD and LOQ. The README lists the codes.
 
 ## Settled: how the LOQ is read off the CV curve
 

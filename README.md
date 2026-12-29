@@ -53,6 +53,17 @@ engines. The filetype is auto-detected from the header:
   - Only runs listed in the concentration map are kept, and a run absent from the
   report entirely is never invented as an all-zero column.
 
+  Give the tool the search engine's report as written. In a long-format report, removing
+  rows (for example, keeping only a few peptides, or dropping empty values) can remove
+  every row of a run. That run is then treated as never measured, not as zero, so the
+  curve loses those levels and the LOD and LOQ change with no warning. The lowest levels
+  and the blank go first. `n_curvepoints` shows how many levels were fit; compare it with
+  the number of levels in the map.
+
+  A filled zero means "not reported", not "measured as zero". Peptides reported at only a
+  few levels get a noise segment made of filled zeros, which is why `--min_detections`
+  exists.
+
 - `filename_concentration_map` - a csv with two columns named `filename`
 and `concentration`, one row per run, mapping each filename to the
 concentration point it represents. Rows with a blank/unannotated
