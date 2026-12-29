@@ -74,6 +74,15 @@ Spectronaut reader had two defects:
   removed those rows, but `area` came back as `object`, not `float64`. On the sample data
   every figure of merit and note was the same as the EncyclopeDIA run all the same.
 
+### Fixed — per-peptide plots (matrix-matched_calcurves#14, #18)
+
+- The ULOQ now has a legend entry. The line was drawn, but the legend listed only the LOD
+  and LOQ.
+- The plotted CV points are the same from run to run. The plot's own resampling used the
+  unseeded global RNG; it is now seeded per call.
+
+Plots only; `figuresofmerit.csv` is unchanged.
+
 ### Fixed — pandas `inplace=` deprecation in the input reader
 
 pandas 3.1 deprecates the `inplace` keyword (PDEP-8), and pandas 4 will remove it.

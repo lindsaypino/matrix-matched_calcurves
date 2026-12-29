@@ -39,7 +39,7 @@ Peptide names in the output: EncyclopeDIA and Skyline keep the sequence as writt
 - `--output_path` (default: current directory), `--plot y`, `--verbose n`.
 - `--n_threads` (default: CPU count minus 2): `1` runs serially, which is the way to debug a worker crash; `-1` uses all CPUs.
 
-Results do not depend on `--n_threads`, on row order, or on which other peptides are in the input: each bootstrap replicate has its own seed.
+Results do not depend on `--n_threads` or on row order: each bootstrap replicate has its own seed. They do not depend on which other peptides are in the input either, as long as the input still covers the same runs (see Pitfalls).
 
 ## Output: figuresofmerit.csv
 
@@ -66,6 +66,7 @@ Rows are written as each peptide finishes, so a stopped run leaves partial resul
 
 - `bin/calculate-loq_2021diann.py` is a frozen copy of the 2021 method for benchmarking only. It needs its pinned environment (`requirements-2021.txt` / `Dockerfile.benchmark`), and its LOQs change with the peptide set and order. Do not use it for new analyses.
 - `legacy/` holds retired scripts (`loq_by_cv.py`). They are not maintained or tested.
+- Do not filter a long-format report (DIA-NN `diann_report.tsv`, Skyline) before the run. Keeping only a few peptides, or dropping empty values, can remove every row of a run. The tool then treats that level as never measured instead of filling it with zero, and LOD and LOQ change with no warning. Check `n_curvepoints` against the number of levels in the map.
 - A wrong or partial concentration map gives no error for the unmapped runs; they are silently left out. Check that the map covers every run.
 
 ## Docs
