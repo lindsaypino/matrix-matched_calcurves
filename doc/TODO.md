@@ -103,7 +103,7 @@ None of these change any reported figure of merit. Kept as a pointer list.
 - **`test_issues.py` failed on Windows (cp1252 decode of subprocess output).**
   matrix-matched_calcurves#27; fixed by decoding the child's output as UTF-8.
 
-## Downstream copies of the bootstrap still seed one global RNG
+## Settled: downstream copies of the bootstrap seeded one global RNG
 
 Filed as matrix-matched_calcurves#20. Found 2026-09-03 in a separate session on a different dataset. `calculate-loq.py` is
 not affected; this is recorded here because the tool is the reference the copies are
@@ -112,14 +112,9 @@ this repo.
 
 **Symptom.** In a protein-level derivative of this tool
 (`scripts/calculate-loq-protein-level.py`, in a downstream repository), the LOQ and
-`avg_cv` are not reproducible across input sets. A 2-protein subset run to generate
-figures reproduced LOD, `slope_linear`, `intercept_linear` and `r2_linear` from the
-full 6,759-protein run exactly, but not the LOQ:
-
-| Protein | LOQ, 2-protein run | LOQ, full 6,759 run |
-|---------|-------------------:|--------------------:|
-| FOXO1   | 0.1238             | 0.1335              |
-| PAX3    | 0.1285             | 0.1563              |
+`avg_cv` are not reproducible across input sets. A small subset run to generate figures
+reproduced LOD, `slope_linear`, `intercept_linear` and `r2_linear` from the full run
+exactly, but not the LOQ, which moved by several percent or more.
 
 **Cause.** That script sets one global `np.random.seed(8888)` at import and the
 bootstrap draws with `df.sample()` off the global RNG. The stream a given protein sees
@@ -144,7 +139,6 @@ runs `calculate-loq.py` on a subset of `data/one_protein.csv` and on the full fi
 asserts the shared peptides match; it fails on LOQ when the global-RNG bootstrap is put
 back. The README BENCHMARK section now states the caveat for the 2021 script.
 
-**To do (downstream repository).** Fix the protein-level script the same way as
-`_bootstrap_once`: derive one `SeedSequence` per (peptide or protein, replicate) and
-pass a `Generator` or `random_state` into `df.sample`. Re-run the 2-protein subset and
-confirm the LOQ and `avg_cv` match the full run to the printed precision.
+**Done downstream.** The protein-level script, and a precursor-level script with the same
+defect, now seed each replicate the way `_bootstrap_once` does. A subset run matches the
+full run to the printed precision in every column, including LOQ and `avg_cv`.
