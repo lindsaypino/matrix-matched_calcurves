@@ -2,7 +2,7 @@
 
 > Command-line tool that calculates the limit of detection (LOD), lower limit of quantitation (LOQ) and upper limit of quantitation (ULOQ) for each peptide in a matrix-matched calibration curve (a dilution series measured by mass spectrometry). It reads a search-engine report plus a map from run filename to concentration, fits a noise + linear (+ saturation) model per peptide, bootstraps the fit to get a CV curve, and writes one row per peptide to `figuresofmerit.csv`.
 
-This file is a short guide for LLM agents and other tools. The README is the full reference. If this file and the code disagree, the code is correct.
+This file is a guide for LLM agents and other tools. To help a user with their own data, follow "Guide a user through their own data" step by step. The README is the full reference. If this file and the code disagree, the code is correct.
 
 ## Run it
 
@@ -19,11 +19,12 @@ This file is a short guide for LLM agents and other tools. The README is the ful
 1. `curve_data`: a search-engine report. The format is detected from the header line:
    - EncyclopeDIA `*.elib.peptides.txt` (has `numFragments`): peptides as rows, runs as columns.
    - Skyline export, comma-separated (has `Peptide Sequence`, `File Name`, `Total Area Fragment`).
-   - DIA-NN `diann_report.tsv` (has `Stripped.Sequence` and `Precursor.Quantity`): the recommended DIA-NN input.
+   - DIA-NN `diann_report.tsv` (has `Stripped.Sequence` and `Precursor.Quantity`): the recommended input from DIA-NN 1.x.
+   - DIA-NN `report.parquet` (recognized as parquet, not from a header; has `Precursor.Id`, `Run` and `Precursor.Quantity`): the main report of DIA-NN 2.x.
    - DIA-NN `*.pr_matrix.tsv` (has `Stripped.Sequence`, no `Precursor.Quantity`): works, but prints a warning; prefer the report.
    - Spectronaut (has `PEP.StrippedSequence`).
    Any other header stops the run with "Input filetype not recognized".
-2. `filename_concentration_map`: a CSV with the columns `filename` and `concentration`, one row per run. `filename` must match the run name exactly as the report writes it (the column header in a wide report, the `File Name` / `File.Name` value in a long one). Runs not in the map are ignored. Rows with a blank concentration are skipped with a warning.
+2. `filename_concentration_map`: a CSV with the columns `filename` and `concentration`, one row per run. `filename` must match the run name exactly as the report writes it (the column header in a wide report, the `File Name` / `File.Name` / `Run` value in a long one). Runs not in the map are ignored. Rows with a blank concentration are skipped with a warning.
 
 Peptide names in the output: EncyclopeDIA and Skyline keep the sequence as written. DIA-NN uses the precursor (`Precursor.Id`, or `Modified.Sequence` + `_` + charge for `pr_matrix`) with colons removed from UniMod tags. Spectronaut uses `SEQUENCE_charge` from `EG.PrecursorId`.
 
@@ -58,7 +59,7 @@ One row per peptide. A peptide whose fit fails still gets a row. Columns:
   - `fit_underdetermined`, `fit_singular`, `fit_error: <detail>`: the fit failed; the full message is on stderr.
   For a fit that completes, the code comes from the first step that stops: the detection gate, then the LOD, then the LOQ readout.
 
-`ULOQ` is non-finite for most peptides, because most curves get a bilinear fit (no saturation plateau). Use `n_curvepoints` to tell "no saturation" from "too few levels to test for it".
+`ULOQ` is non-finite for most peptides, because most curves get a bilinear fit (no saturation plateau). With `--model auto`, a ULOQ needs at least 5 levels, with at least 2 of them and no more than half in the plateau. Use `n_curvepoints` to tell "no saturation" from "too few levels to test for it".
 
 Rows are written as each peptide finishes, so a stopped run leaves partial results.
 
@@ -66,8 +67,154 @@ Rows are written as each peptide finishes, so a stopped run leaves partial resul
 
 - `bin/calculate-loq_2021diann.py` is a frozen copy of the 2021 method for benchmarking only. It needs its pinned environment (`requirements-2021.txt` / `Dockerfile.benchmark`), and its LOQs change with the peptide set and order. Do not use it for new analyses.
 - `legacy/` holds retired scripts (`loq_by_cv.py`). They are not maintained or tested.
-- Do not filter a long-format report (DIA-NN `diann_report.tsv`, Skyline) before the run. Keeping only a few peptides, or dropping empty values, can remove every row of a run. The tool then treats that level as never measured instead of filling it with zero, and LOD and LOQ change with no warning. Check `n_curvepoints` against the number of levels in the map.
+- Do not filter a long-format report (DIA-NN `diann_report.tsv` or `report.parquet`, Skyline) before the run. Keeping only a few peptides, or dropping empty values, can remove every row of a run. The tool then treats that level as never measured instead of filling it with zero, and LOD and LOQ change with no warning. Check `n_curvepoints` against the number of levels in the map.
 - A wrong or partial concentration map gives no error for the unmapped runs; they are silently left out. Check that the map covers every run.
+
+## Guide a user through their own data
+
+Use this section when a user asks for help with their own calibration curve. It is written for a DIA-NN report of a two-species curve (one species diluted into another, in either direction). For other inputs, skip the DIA-NN steps and start from the map. If you can run commands, run each step and show the result before the next one. If you cannot, give the user one step at a time and ask for the output.
+
+### Ask first
+
+Do not guess these from the file names. Propose what you see in the names, and have the user confirm it.
+
+- Which software made the report, and which version?
+- Which species was diluted (the analyte: the one the user wants curves for), and into which background (the matrix)? Do not assume human in yeast. A user may want the yeast curves.
+- What concentration is each run, and in which unit? Always the concentration of the analyte, not of the matrix. Fractions (1, 0.7, ... 0) and amounts both work; the limits come out in the same unit.
+- Which runs are the zero level (matrix only)? They belong in the map with concentration `0`. Instrument blanks and wash runs are not curve points: leave them out.
+- Were all runs searched together, against a FASTA with both species? Separate searches per level can miss peptides or levels for reasons that are not the sample.
+
+### 1. Set up
+
+```bash
+git clone https://github.com/lindsaypino/matrix-matched_calcurves.git
+cd matrix-matched_calcurves
+python -m venv .venv
+source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python bin/calculate-loq.py data/one_protein.csv data/filename2samplegroup_map.csv --plot n
+```
+
+The last line is a test on the sample data. It must write `figuresofmerit.csv` with 27 rows before you go on. The current script does not need an old numpy or lmfit; only the 2021 script does.
+
+### 2. Find the right DIA-NN report
+
+Use the main long-format report, not a matrix, and give it to the tool as DIA-NN wrote it. DIA-NN 1.x writes `report.tsv` (`diann_report.tsv` from quantms). DIA-NN 2.x writes `report.parquet`. The steps below use `report.tsv`; put `report.parquet` in its place if that is what the user has.
+
+The tool applies no q-value filter. It warns when rows have a `Q.Value` above 0.01, and fits them all the same. DIA-NN 1.x reports are normally at 1% precursor FDR already, but the DIA-NN 2.x default for the main report is 5%. Ask which cutoff the user searched with. A stricter cutoff is best set in DIA-NN (`--qvalue 0.01`). If rows are filtered afterwards instead, do the run check in step 5.
+
+### 3. Make the concentration map
+
+Write a template with the run names exactly as the report has them, then fill in the `concentration` column with the user.
+
+```python
+# make_map_template.py
+import sys
+import pandas as pd
+
+report, out = sys.argv[1:]
+if report.endswith(".parquet"):
+    runs = pd.read_parquet(report, columns=["Run"])["Run"]
+else:
+    runs = pd.read_csv(report, sep="\t", usecols=["File.Name"])["File.Name"]
+runs = runs.drop_duplicates().sort_values()
+pd.DataFrame({"filename": runs, "concentration": ""}).to_csv(out, index=False)
+print(len(runs), "runs written to", out)
+```
+
+`python make_map_template.py report.tsv concentration_map.csv`
+
+A filled map looks like this, with one row per run and replicates sharing a concentration:
+
+```
+filename,concentration
+curve_A_R1.d,1
+curve_A_R2.d,1
+curve_B_R1.d,0.7
+curve_N_R1.d,0
+```
+
+Leave `concentration` blank, or delete the row, for a run that is not a curve point. The tool lists the blank ones in a warning. Run names from a `report.parquet` have no file extension, so a map made for a `report.tsv` does not fit it.
+
+### 4. Run it
+
+```bash
+mkdir results
+python bin/calculate-loq.py report.tsv concentration_map.csv --plot n --output_path results
+```
+
+The defaults are the settings used for the replicated DIA-NN curves in the paper: `--model auto`, 20% CV, 100 bootstraps, 2 noise points, 2 saturation points, 3 detections. Tell the user before starting that a full report takes hours, and write to a local disk: a synced folder such as Google Drive can fail with `OSError: [Errno 22]`.
+
+### 5. Keep the analyte species, after the fit
+
+The map gives the concentration of the analyte, so the limits are only meaningful for analyte peptides. Keep those from the results, and do not filter the report. The rows for the matrix species are also what proves that a run was measured: at the low levels there may be no analyte row at all, and a report without the matrix can then lose the zero level (see Pitfalls). Skip this step if the matrix was not in the search FASTA.
+
+```python
+# keep_species.py
+import sys
+import pandas as pd
+
+report_file, map_file, fom_file, species, out = sys.argv[1:]   # species: the UniProt suffix to keep
+columns = ["Precursor.Id", "Protein.Names"]
+if report_file.endswith(".parquet"):
+    report = pd.read_parquet(report_file, columns=["Run"] + columns).rename(columns={"Run": "File.Name"})
+else:
+    report = pd.read_csv(report_file, sep="\t", usecols=["File.Name"] + columns)
+curve = pd.read_csv(map_file).dropna(subset=["concentration"])
+missing = set(curve["filename"]) - set(report["File.Name"])
+print("mapped runs that are not in the report (must be 0):", len(missing), sorted(missing)[:3])
+
+# ALBU_HUMAN;ALBU_BOVIN -> BOVIN;HUMAN
+found = report.drop_duplicates("Precursor.Id").set_index("Precursor.Id")["Protein.Names"].fillna("")
+found = found.map(lambda names: ";".join(sorted({n.rsplit("_", 1)[-1] for n in names.split(";")})))
+found.index = found.index.str.replace(":", "")                 # the tool removes ":" from names
+print("species in the report:", found.value_counts().head(8).to_dict())
+
+fom = pd.read_csv(fom_file)
+kept = fom[fom["peptide"].map(found) == species]               # only this species, not shared
+kept.to_csv(out, index=False)
+
+print(len(fom), "precursors fit,", len(kept), "kept for", species)
+print("levels in the map:", curve["concentration"].nunique(),
+      "| levels fit:", sorted(kept["n_curvepoints"].unique().tolist()))
+for limit in ("LOD", "LOQ", "ULOQ"):
+    finite = kept.loc[kept[limit].abs() != float("inf"), limit].dropna()
+    print(limit, "finite for", len(finite), "| median", finite.median())
+print(kept["notes"].fillna("(finite LOD and LOQ)").str.split(":").str[0].value_counts().to_string())
+```
+
+`python keep_species.py report.tsv concentration_map.csv results/figuresofmerit.csv SPECIES results/analyte_only.csv`
+
+Replace `SPECIES` with the UniProt suffix of the analyte the user named, for example `HUMAN`, `YEAST`, `MOUSE` or `ECOLI`. The script prints the suffixes it finds in the report; check that the one you use is there.
+
+Stop and fix the input if a mapped run is missing or if the levels fit are not the levels in the map. `Protein.Names` must hold UniProt names such as `ALBU_HUMAN`; if it is empty, use `Protein.Ids` with the FASTA. The script drops precursors that DIA-NN assigns to more than one species, and contaminants of other species. DIA-NN does not always list every matching protein, so for a careful comparison also remove precursors whose sequence is in the matrix FASTA (count I and L as the same): they get matrix signal at every level.
+
+Removing the matrix species from the report before the fit is faster, and gave identical limits for the Ultra and Ultra II curves in Figure 2B. It is safe only if every mapped run still has at least one row afterwards; check that first.
+
+If the two species were mixed to a constant total, the other species has a curve in the same report too. It needs its own map, with its own concentrations (for fractions, 1 minus the first map), and its own run. Check that map first: a series that goes low for one species often has few low levels for the other, so its limits may not be determined.
+
+### 6. Explain the result
+
+- Start with the counts: precursors reported, with a finite LOD, with a finite LOQ. Say "not determined" for `inf`, and use `notes` for the reason.
+- Between the LOQ and the ULOQ (or the top of the curve), a change in signal can be read as a change in amount. Between the LOD and the LOQ, a peptide is detected but not precise enough. Above a ULOQ the curve is flat, so fold changes there come out too small.
+- No ULOQ means no plateau was found within the levels measured. It does not prove the top of the curve is linear.
+- To look at some peptides, rerun with `--plot y` into a new folder, on a report cut to those peptides plus enough matrix precursors that every run keeps a row. The limits will be the same as in the full run.
+- For methods sections, record the commit (`git rev-parse HEAD`), the full command, the search software version and FASTA, and which species was kept after the fit.
+
+### Worked example: a small piece of Figure 2B
+
+`data/example_diann_report.tsv` is cut from the DIA-NN 1.8.1 report behind the timsTOF Ultra curve in Figure 2B of the paper: 212 precursors, and only the columns used here. Human is the analyte and yeast the matrix, with 14 levels x 3 replicates. The report also holds 6 instrument blanks, which are not curve points. `data/example_diann_map.csv` is the finished map. Use it to practice, or to show the user what each step looks like, before their own data:
+
+```bash
+python make_map_template.py data/example_diann_report.tsv template.csv    # 48 runs; compare with data/example_diann_map.csv
+mkdir example
+python bin/calculate-loq.py data/example_diann_report.tsv data/example_diann_map.csv --plot n --output_path example
+python keep_species.py data/example_diann_report.tsv data/example_diann_map.csv example/figuresofmerit.csv HUMAN example/human.csv
+```
+
+It takes about a minute. Expect 212 precursors fit and 138 kept, all on 14 levels, with a finite LOD for 107, a finite LOQ for 90 and a finite ULOQ for 25. The median LOD is about 0.032 and the median LOQ about 0.129 (fraction human). LOQs can differ slightly between computers.
+
+For all of Figure 2, the code is in [2026_calcurve_paper](https://github.com/lindsaypino/2026_calcurve_paper), with the [concentration maps](https://github.com/lindsaypino/2026_calcurve_paper/tree/master/data/maps), and [fom_provenance.md](https://github.com/lindsaypino/2026_calcurve_paper/blob/master/docs/fom_provenance.md) lists the input, map, settings and tool commit for each table. Figure 2A and 2B follow the steps above with `HUMAN`, then also drop shared and contaminant sequences. The full DIA-NN reports are not in either repository.
 
 ## Docs
 
@@ -77,5 +224,5 @@ Rows are written as each peptide finishes, so a stopped run leaves partial resul
 
 ## Optional
 
-- [Tests](https://github.com/lindsaypino/matrix-matched_calcurves/tree/master/tests): `python -m pytest tests --benchmark-disable` (needs `pytest` and `pytest-benchmark`; about 7 minutes).
+- [Tests](https://github.com/lindsaypino/matrix-matched_calcurves/tree/master/tests): `python -m pytest tests --benchmark-disable` (needs `pytest` and `pytest-benchmark`; about 4 minutes).
 - [legacy/README.md](https://github.com/lindsaypino/matrix-matched_calcurves/blob/master/legacy/README.md): why retired scripts were retired.

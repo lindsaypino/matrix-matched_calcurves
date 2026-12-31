@@ -22,7 +22,12 @@ LOQ; curves that stay linear at the top are fit with the bilinear
 (noise + linear) model and have no ULOQ.
 
 A short guide for LLM agents and other tools, in the [llms.txt](https://llmstxt.org)
-format, is in [`llms.txt`](llms.txt).
+format, is in [`llms.txt`](llms.txt). It includes a step-by-step walkthrough for a DIA-NN
+report: make the concentration map, run the tool, and keep the species you diluted. To use it,
+give the file to the LLM of your choice and ask, for example:
+
+> Read https://raw.githubusercontent.com/lindsaypino/matrix-matched_calcurves/master/llms.txt
+> and help me run it on my DIA-NN report. My curve is [species] diluted into [species].
 
 
 **INPUT REQUIREMENTS.**
@@ -32,7 +37,10 @@ engines. The filetype is auto-detected from the header:
   - EncyclopeDIA `*.elib.peptides.txt` (peptides as rows, runs as columns)
   - Skyline `*.csv` custom export (must include `Peptide Sequence`,
   `File Name`, and `Total Area Fragment`)
-  - DIA-NN `diann_report.tsv` (recommended DIA-NN input)
+  - DIA-NN `diann_report.tsv` (recommended DIA-NN input for DIA-NN 1.x)
+  - DIA-NN `report.parquet` (the main report of DIA-NN 2.x; the map must name runs as its
+  `Run` column does, without a file extension)
+  - For both DIA-NN reports, rows with a `Q.Value` above 0.01 are kept, with a warning
   - DIA-NN `*.pr_matrix.tsv` (supported, but the tool will warn and
   recommend `diann_report.tsv` instead)
   - Spectronaut export (with `PEP.StrippedSequence`)
@@ -41,7 +49,7 @@ engines. The filetype is auto-detected from the header:
   experiment gives the same answer whichever report it came from:
 
   - **Dense.** Each peptide spans every measured run. Long-format reports (DIA-NN
-  `diann_report.tsv`, and Skyline exports that omit undetected peptides) carry a
+  `diann_report.tsv` and `report.parquet`, and Skyline exports that omit undetected peptides) carry a
   row only where the peptide was identified; the runs it dropped out of are filled
   in as zero areas, which is what the wide-format matrices already contain. This
   keeps the noise plateau the LOD is fit from.
@@ -123,7 +131,7 @@ in the noise segment and in the saturation plateau.
 | **Definition at the defaults** | The concentration at which the fitted linear segment gets to the noise intercept plus 2 noise standard deviations. | The concentration above the LOD where the bootstrap CV crosses below 0.20 (20%), interpolated between the two grid points that bracket the crossing. | The concentration at which the linear segment comes to 2 saturation standard deviations below the saturation ceiling. |
 | **Formula** | `LOD = (b_noise + 2*s_noise - b_lin) / m_lin` | `LLOQ = x*` where `CV(x*) = 0.20`, interpolated between the grid points bracketing the crossing (in log-`x` for a log-spaced design, linear-`x` for a linear one); `CV(x) = std/mean` of the 100 bootstrap fits at `x` | `ULOQ = (c_high - 2*s_sat - b_lin) / m_lin` |
 | **Where it is measured** | The intersection of the noise and linear segments | A 100-point grid from the LOD up to `min(ULOQ, max curvepoint)` — geometric spacing for a log-spaced dilution design, uniform for a linear one (auto-detected) | The saturation onset, `(c_high - b_lin) / m_lin`, backed off by the plateau noise |
-| **Data support necessary** | At least 2 distinct curve points below the LOD, and at least 1 at or above it | A non-empty bootstrap summary, and a CV that falls below the threshold somewhere above the LOD | A trilinear fit selected by AIC, and at least 2 distinct curve points in the plateau |
+| **Data support necessary** | At least 2 distinct curve points below the LOD, and at least 1 at or above it | A non-empty bootstrap summary, and a CV that falls below the threshold somewhere above the LOD | A trilinear fit selected by AIC, which needs at least 5 distinct curve points, with at least 2 of them and no more than half in the plateau |
 | **Reported as non-finite when** | `m_lin <= 0` (noise only), or a support rule above fails | The CV stays above the threshold across the whole range (noted `loq_no_crossing`); or the LOD is non-finite (noted `no_lod`). When the CV is already below threshold at the LOD, the LLOQ is reported as the LOD (noted `loq_at_lod`) | The fit is bilinear (`c_high` is infinite); too few plateau points; `ULOQ <= 0`; or `ULOQ <= LOD` |
 | **Code** | `calculate_lod` | `calculate_loq` | `calculate_uloq` |
 
@@ -215,8 +223,15 @@ with a full traceback.
 
 **EXAMPLE.**
 
-```python
-python bin\calculate-loq.py data\one_protein.csv data\filename2samplegroup_map.csv --multiplier_file data\multiplier_file.csv
+```bash
+python bin/calculate-loq.py data/one_protein.csv data/filename2samplegroup_map.csv --multiplier_file data/multiplier_file.csv
+```
+
+A DIA-NN example, a small piece of the human-in-yeast timsTOF Ultra curve in the paper, is
+in `data/example_diann_report.tsv` with its map. [`llms.txt`](llms.txt) walks through it:
+
+```bash
+python bin/calculate-loq.py data/example_diann_report.tsv data/example_diann_map.csv --plot n
 ```
 
 **DOCKER.**
@@ -226,7 +241,7 @@ To build with Docker: `docker build -t matrix-matched_calcurves:latest .`
 To run:
 
 ```bash
-docker run --rm --user $(id -u):$(id -g) -v `pwd`:`pwd` -w `pwd` matrix-matched_calcurves:latest <curve_data> <filename_concentraion_map>
+docker run --rm --user $(id -u):$(id -g) -v `pwd`:`pwd` -w `pwd` matrix-matched_calcurves:latest <curve_data> <filename_concentration_map>
 ```
 
 **BENCHMARK.**

@@ -7,6 +7,7 @@ import sys
 import traceback
 import numpy as np
 import matplotlib.pyplot as plt
+import pyarrow.parquet as pq
 from tqdm import tqdm
 import argparse
 from lmfit import Minimizer, Parameters
@@ -24,6 +25,7 @@ DEFAULT_MIN_SATURATION_POINTS = 2  # curve points required in the saturation pla
 # to anchor the noise. Set to 0 to disable the gate. Dense inputs (EncyclopeDIA
 # integrates the window at every run) report all levels, so the gate is a no-op there.
 DEFAULT_MIN_DETECTIONS = 3
+DIANN_FDR_WARNING = 0.01  # warn about DIA-NN rows with a Q.Value above this; never filters
 
 # Set the plot style, tolerating both the modern name (matplotlib >=3.6) and the
 # legacy 'seaborn-whitegrid'. This runs at import time in every worker process,
@@ -167,8 +169,68 @@ def _normalize_input(df_long, col_conc_map):
                                  kind='mergesort').reset_index(drop=True)
 
 
+def _is_parquet(filename):
+    """True if the file is parquet, from its magic bytes rather than its name."""
+    with open(filename, 'rb') as f:
+        return f.read(4) == b'PAR1'
+
+
+def _warn_loose_fdr(report):
+    """Warn if a DIA-NN report holds rows above 1% precursor FDR. Every row is kept.
+
+    DIA-NN 1.x reports are normally cut at 1%, but the DIA-NN 2.x default is 5%, so the
+    same data can give different limits with no other sign of why.
+    """
+    if 'Q.Value' not in report.columns:
+        return
+    n_above = int((report['Q.Value'] > DIANN_FDR_WARNING).sum())
+    if n_above:
+        sys.stderr.write(
+            'WARNING: %d of %d rows in the DIA-NN report have a Q.Value above %g. They are '
+            'kept and used in the fit. For a stricter cutoff, set it in DIA-NN '
+            '(--qvalue %g).\n' % (n_above, len(report), DIANN_FDR_WARNING, DIANN_FDR_WARNING))
+
+
+def _read_diann_parquet(filename, col_conc_map):
+    """Read a DIA-NN 2.x main report (report.parquet) into peptide / filename / area.
+
+    It holds the same long-format rows as the older report.tsv, but names the run only
+    in 'Run' (no path, no extension), so that is what the concentration map must list.
+    Rows are not filtered on q-value, the same as for report.tsv; _warn_loose_fdr warns.
+    """
+    needed = ['Precursor.Id', 'Run', 'Precursor.Quantity']
+    present = pq.read_schema(filename).names
+    if not set(needed) <= set(present):
+        raise ValueError(
+            'Input filetype not recognized for %s. A parquet input must be a DIA-NN main '
+            'report with the columns %s.' % (filename, ', '.join(needed)))
+    df_long = pd.read_parquet(filename, columns=needed + [c for c in ['Q.Value'] if c in present])
+    _warn_loose_fdr(df_long)
+
+    if not df_long['Run'].isin(col_conc_map['filename']).any():
+        raise ValueError(
+            'No run in %s is in the concentration map. DIA-NN parquet reports name runs '
+            'without a path or file extension, for example "%s"; the "filename" column of '
+            'the map must match that.' % (filename, df_long['Run'].iloc[0] if len(df_long) else ''))
+
+    df_long = df_long.rename(columns={'Run': 'filename',
+                                      'Precursor.Id': 'peptide',
+                                      'Precursor.Quantity': 'area'})
+    # DIA-NN stores quantities as 32-bit floats; fit in 64-bit like every other format
+    df_long['area'] = df_long['area'].astype('float64')
+    # remove colons in Unimod description, as the report.tsv reader does
+    df_long['peptide'] = df_long['peptide'].astype(str).str.replace(':', '', regex=False)
+    return df_long[['peptide', 'filename', 'area']]
+
+
 def read_input(filename, col_conc_map_file):
     _validate_conc_map(col_conc_map_file)
+
+    # parquet is binary, so it has no header line to detect the format from
+    if _is_parquet(filename):
+        sys.stdout.write('Input assumed to be DIA-NN report.parquet filetype.\n')
+        col_conc_map = _read_conc_map(col_conc_map_file)
+        return _normalize_input(_read_diann_parquet(filename, col_conc_map), col_conc_map)
 
     with open(filename, 'r') as f:
         header_line = f.readline()
@@ -232,11 +294,12 @@ def read_input(filename, col_conc_map_file):
         df_long['peptide'] = df_long['peptide'].str.replace(':', '')
 
     # If dia-nn diann_report.tsv input file, check for BOTH Stripped.Sequence AND Precursor.Quantity
-    # TODO: add filereading for newer DIA-NN version's diann_report parquet filetype??
     elif 'Stripped.Sequence' in header_line and 'Precursor.Quantity' in header_line:
         sys.stdout.write('Input assumed to be DIA-NN diann_report.tsv filetype.\n')
 
         df_long = pd.read_table(filename, sep=None, engine='python')
+
+        _warn_loose_fdr(df_long)
 
         # Drop all other columns in the report
         df_long = df_long[['Precursor.Id', 'File.Name', 'Precursor.Quantity']]
@@ -278,7 +341,7 @@ def read_input(filename, col_conc_map_file):
         raise ValueError(
             'Input filetype not recognized for %s. Expected an EncyclopeDIA '
             '*.elib.peptides.txt, Skyline export, DIA-NN *.pr_matrix.tsv or '
-            'diann_report.tsv, or Spectronaut output.' % filename)
+            'diann_report.tsv or report.parquet, or Spectronaut output.' % filename)
 
     return _normalize_input(df_long, col_conc_map)
 
@@ -670,6 +733,10 @@ def calculate_uloq(slope_linear, intercept_linear, c_high, df, std_mult, min_sat
 
 # Module-level function so it can be referenced by bootstrap_many.
 # Uses a per-replicate SeedSequence for thread-safe, reproducible resampling.
+# Case resampling (rows drawn across the whole curve) is deliberate, although a replicate
+# can lose a whole level. Stratified, wild and Bayesian resampling were tested against a
+# simulated truth and understated the uncertainty by 10-20%; stratified also gives a CV of
+# zero on a curve with one run per level. See 2026_calcurve_paper/docs/loq_note.md.
 def _bootstrap_once(df, new_x, seed, model="auto"):
     rng = np.random.default_rng(np.random.SeedSequence(seed))
     while True:
@@ -1056,8 +1123,8 @@ def main():
 
     parser.add_argument('curve_data', type=str,
                         help='peptide quantities across the curve points; the filetype is detected from the header \
-                                (EncyclopeDIA *.elib.peptides.txt, Skyline export, DIA-NN diann_report.tsv or \
-                                *.pr_matrix.tsv, or Spectronaut output)')
+                                (EncyclopeDIA *.elib.peptides.txt, Skyline export, DIA-NN diann_report.tsv, \
+                                report.parquet or *.pr_matrix.tsv, or Spectronaut output)')
     parser.add_argument('filename_concentration_map', type=str,
                         help='a comma-delimited file containing maps between filenames and the concentration point \
                                 they represent (two columns named "filename" and "concentration")')
