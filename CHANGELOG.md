@@ -13,8 +13,11 @@ release tag.
 
 The tool now reads the main report of DIA-NN 2.x directly. It has the same rows as the older
 `report.tsv` but is parquet and names runs in `Run`, without a path or extension. If no run
-in the report is in the concentration map, the tool stops and says why. Rows are not
-filtered on q-value, the same as for `report.tsv`. Results from other inputs do not change.
+in the report is in the concentration map, the tool stops and says why. Results
+from other inputs do not change.
+
+For both DIA-NN report formats the tool now warns on stderr when rows have a `Q.Value`
+above 0.01, because the DIA-NN 2.x default cutoff is 5%. It keeps and fits every row.
 
 ### Added — step-by-step walkthrough in `llms.txt`
 

@@ -101,7 +101,7 @@ The last line is a test on the sample data. It must write `figuresofmerit.csv` w
 
 Use the main long-format report, not a matrix, and give it to the tool as DIA-NN wrote it. DIA-NN 1.x writes `report.tsv` (`diann_report.tsv` from quantms). DIA-NN 2.x writes `report.parquet`. The steps below use `report.tsv`; put `report.parquet` in its place if that is what the user has.
 
-The tool applies no q-value filter. DIA-NN 1.x reports are normally at 1% precursor FDR already, but the DIA-NN 2.x default for the main report is 5%. Ask which cutoff the user searched with. A stricter cutoff is best set in DIA-NN (`--qvalue 0.01`). If rows are filtered afterwards instead, do the run check in step 5.
+The tool applies no q-value filter. It warns when rows have a `Q.Value` above 0.01, and fits them all the same. DIA-NN 1.x reports are normally at 1% precursor FDR already, but the DIA-NN 2.x default for the main report is 5%. Ask which cutoff the user searched with. A stricter cutoff is best set in DIA-NN (`--qvalue 0.01`). If rows are filtered afterwards instead, do the run check in step 5.
 
 ### 3. Make the concentration map
 

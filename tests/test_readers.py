@@ -122,7 +122,9 @@ def test_diann_parquet_reads_back_to_the_wide_frame(calc, tmp_path, capsys):
 
     df = calc.read_input(str(path), str(map_path))[COLS]
 
-    assert "report.parquet" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "report.parquet" in captured.out
+    assert "Q.Value above 0.01" in captured.err
     assert df["area"].dtype == "float64"
     expected = _expected(calc, lambda p: "(UniMod1)%s%d" % (p, CHARGE))
     # n_detected counts reported rows, so it is lower here than in the wide file
@@ -137,6 +139,22 @@ def test_diann_parquet_with_extensions_in_the_map_stops_with_a_reason(calc, tmp_
     _diann_2_report(path)
     with pytest.raises(ValueError, match="without a path or file extension"):
         calc.read_input(str(path), CONC_MAP)
+
+
+@pytest.mark.parametrize("q, warns", [(0.01, False), (0.011, True), (None, False)])
+def test_diann_tsv_above_one_percent_fdr_warns_and_keeps_the_rows(calc, tmp_path, capsys, q, warns):
+    long = _wide().melt(id_vars="Peptide", var_name="File.Name", value_name="Precursor.Quantity")
+    long["Stripped.Sequence"] = long["Peptide"]
+    long = long.rename(columns={"Peptide": "Precursor.Id"})
+    if q is not None:
+        long["Q.Value"] = q
+    path = tmp_path / "report.tsv"
+    long.to_csv(path, sep="\t", index=False)
+
+    df = calc.read_input(str(path), CONC_MAP)[COLS]
+
+    assert ("Q.Value above" in capsys.readouterr().err) is warns
+    pd.testing.assert_frame_equal(df, _expected(calc, lambda p: p), check_exact=True)
 
 
 def test_other_parquet_is_not_recognized(calc, tmp_path):

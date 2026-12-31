@@ -7,6 +7,7 @@ import sys
 import traceback
 import numpy as np
 import matplotlib.pyplot as plt
+import pyarrow.parquet as pq
 from tqdm import tqdm
 import argparse
 from lmfit import Minimizer, Parameters
@@ -24,6 +25,7 @@ DEFAULT_MIN_SATURATION_POINTS = 2  # curve points required in the saturation pla
 # to anchor the noise. Set to 0 to disable the gate. Dense inputs (EncyclopeDIA
 # integrates the window at every run) report all levels, so the gate is a no-op there.
 DEFAULT_MIN_DETECTIONS = 3
+DIANN_FDR_WARNING = 0.01  # warn about DIA-NN rows with a Q.Value above this; never filters
 
 # Set the plot style, tolerating both the modern name (matplotlib >=3.6) and the
 # legacy 'seaborn-whitegrid'. This runs at import time in every worker process,
@@ -173,20 +175,37 @@ def _is_parquet(filename):
         return f.read(4) == b'PAR1'
 
 
+def _warn_loose_fdr(report):
+    """Warn if a DIA-NN report holds rows above 1% precursor FDR. Every row is kept.
+
+    DIA-NN 1.x reports are normally cut at 1%, but the DIA-NN 2.x default is 5%, so the
+    same data can give different limits with no other sign of why.
+    """
+    if 'Q.Value' not in report.columns:
+        return
+    n_above = int((report['Q.Value'] > DIANN_FDR_WARNING).sum())
+    if n_above:
+        sys.stderr.write(
+            'WARNING: %d of %d rows in the DIA-NN report have a Q.Value above %g. They are '
+            'kept and used in the fit. For a stricter cutoff, set it in DIA-NN '
+            '(--qvalue %g).\n' % (n_above, len(report), DIANN_FDR_WARNING, DIANN_FDR_WARNING))
+
+
 def _read_diann_parquet(filename, col_conc_map):
     """Read a DIA-NN 2.x main report (report.parquet) into peptide / filename / area.
 
     It holds the same long-format rows as the older report.tsv, but names the run only
     in 'Run' (no path, no extension), so that is what the concentration map must list.
-    Rows are not filtered on q-value, the same as for report.tsv.
+    Rows are not filtered on q-value, the same as for report.tsv; _warn_loose_fdr warns.
     """
     needed = ['Precursor.Id', 'Run', 'Precursor.Quantity']
-    try:
-        df_long = pd.read_parquet(filename, columns=needed)
-    except (KeyError, ValueError) as e:
+    present = pq.read_schema(filename).names
+    if not set(needed) <= set(present):
         raise ValueError(
             'Input filetype not recognized for %s. A parquet input must be a DIA-NN main '
-            'report with the columns %s.' % (filename, ', '.join(needed))) from e
+            'report with the columns %s.' % (filename, ', '.join(needed)))
+    df_long = pd.read_parquet(filename, columns=needed + [c for c in ['Q.Value'] if c in present])
+    _warn_loose_fdr(df_long)
 
     if not df_long['Run'].isin(col_conc_map['filename']).any():
         raise ValueError(
@@ -279,6 +298,8 @@ def read_input(filename, col_conc_map_file):
         sys.stdout.write('Input assumed to be DIA-NN diann_report.tsv filetype.\n')
 
         df_long = pd.read_table(filename, sep=None, engine='python')
+
+        _warn_loose_fdr(df_long)
 
         # Drop all other columns in the report
         df_long = df_long[['Precursor.Id', 'File.Name', 'Precursor.Quantity']]

@@ -40,6 +40,7 @@ engines. The filetype is auto-detected from the header:
   - DIA-NN `diann_report.tsv` (recommended DIA-NN input for DIA-NN 1.x)
   - DIA-NN `report.parquet` (the main report of DIA-NN 2.x; the map must name runs as its
   `Run` column does, without a file extension)
+  - For both DIA-NN reports, rows with a `Q.Value` above 0.01 are kept, with a warning
   - DIA-NN `*.pr_matrix.tsv` (supported, but the tool will warn and
   recommend `diann_report.tsv` instead)
   - Spectronaut export (with `PEP.StrippedSequence`)
