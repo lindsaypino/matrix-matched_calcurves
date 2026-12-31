@@ -99,6 +99,18 @@ def test_diann_pr_matrix_reads_back_to_the_wide_frame(calc, tmp_path, capsys):
     pd.testing.assert_frame_equal(df, expected, check_exact=True)
 
 
+def test_example_diann_report_reads_with_every_level(calc, capsys):
+    """The example that llms.txt walks through, cut from a real DIA-NN 1.8.1 report."""
+    data = os.path.join(REPO, "data")
+    df = calc.read_input(os.path.join(data, "example_diann_report.tsv"),
+                         os.path.join(data, "example_diann_map.csv"))
+
+    assert "diann_report.tsv" in capsys.readouterr().out
+    assert df["peptide"].nunique() == 212
+    assert (df.groupby("peptide")["curvepoint"].nunique() == 14).all()
+    assert (df.groupby("peptide").size() == 42).all()  # 14 x 3; the 6 blanks are not mapped
+
+
 def _diann_2_report(path):
     """one_protein.csv as a DIA-NN 2.x report.parquet: long, runs named without an
     extension, 32-bit quantities, no row for a zero or missing cell."""

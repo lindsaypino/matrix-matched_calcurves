@@ -24,7 +24,8 @@ above 0.01, because the DIA-NN 2.x default cutoff is 5%. It keeps and fits every
 A section that an LLM can follow to take a user from a DIA-NN report to figures of merit:
 what to ask first, which DIA-NN report to use, a concentration map template made from
 the run names in the report, the command, keeping the diluted species after the fit, and
-how to read the result.
+how to read the result. It comes with a small real DIA-NN example to practice on
+(`data/example_diann_report.tsv` and `data/example_diann_map.csv`).
 
 ### Added — `llms.txt` (matrix-matched_calcurves#32)
 

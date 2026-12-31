@@ -201,9 +201,20 @@ If the two species were mixed to a constant total, the other species has a curve
 - To look at some peptides, rerun with `--plot y` into a new folder, on a report cut to those peptides plus enough matrix precursors that every run keeps a row. The limits will be the same as in the full run.
 - For methods sections, record the commit (`git rev-parse HEAD`), the full command, the search software version and FASTA, and which species was kept after the fit.
 
-### Worked example: Figure 2 of the paper
+### Worked example: a small piece of Figure 2B
 
-The figure code is in [2026_calcurve_paper](https://github.com/lindsaypino/2026_calcurve_paper). Its [concentration maps](https://github.com/lindsaypino/2026_calcurve_paper/tree/master/data/maps) are filled-in examples of step 3 (14 levels x 3 replicates), and [fom_provenance.md](https://github.com/lindsaypino/2026_calcurve_paper/blob/master/docs/fom_provenance.md) lists the input, map, settings and tool commit for each table. There human is the analyte and yeast the matrix. Figure 2A and 2B follow the steps above with `HUMAN`, then also drop shared and contaminant sequences. The DIA-NN reports are not in either repository.
+`data/example_diann_report.tsv` is cut from the DIA-NN 1.8.1 report behind the timsTOF Ultra curve in Figure 2B of the paper: 212 precursors, and only the columns used here. Human is the analyte and yeast the matrix, with 14 levels x 3 replicates. The report also holds 6 instrument blanks, which are not curve points. `data/example_diann_map.csv` is the finished map. Use it to practice, or to show the user what each step looks like, before their own data:
+
+```bash
+python make_map_template.py data/example_diann_report.tsv template.csv    # 48 runs; compare with data/example_diann_map.csv
+mkdir example
+python bin/calculate-loq.py data/example_diann_report.tsv data/example_diann_map.csv --plot n --output_path example
+python keep_species.py data/example_diann_report.tsv data/example_diann_map.csv example/figuresofmerit.csv HUMAN example/human.csv
+```
+
+It takes about a minute. Expect 212 precursors fit and 138 kept, all on 14 levels, with a finite LOD for 107, a finite LOQ for 90 and a finite ULOQ for 25. The median LOD is about 0.032 and the median LOQ about 0.129 (fraction human). LOQs can differ slightly between computers.
+
+For all of Figure 2, the code is in [2026_calcurve_paper](https://github.com/lindsaypino/2026_calcurve_paper), with the [concentration maps](https://github.com/lindsaypino/2026_calcurve_paper/tree/master/data/maps), and [fom_provenance.md](https://github.com/lindsaypino/2026_calcurve_paper/blob/master/docs/fom_provenance.md) lists the input, map, settings and tool commit for each table. Figure 2A and 2B follow the steps above with `HUMAN`, then also drop shared and contaminant sequences. The full DIA-NN reports are not in either repository.
 
 ## Docs
 

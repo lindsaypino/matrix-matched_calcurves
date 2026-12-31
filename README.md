@@ -227,6 +227,13 @@ with a full traceback.
 python bin\calculate-loq.py data\one_protein.csv data\filename2samplegroup_map.csv --multiplier_file data\multiplier_file.csv
 ```
 
+A DIA-NN example, a small piece of the human-in-yeast timsTOF Ultra curve in the paper, is
+in `data/example_diann_report.tsv` with its map. [`llms.txt`](llms.txt) walks through it:
+
+```bash
+python bin/calculate-loq.py data/example_diann_report.tsv data/example_diann_map.csv --plot n
+```
+
 **DOCKER.**
 
 To build with Docker: `docker build -t matrix-matched_calcurves:latest .`
