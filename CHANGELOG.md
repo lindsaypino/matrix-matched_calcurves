@@ -9,12 +9,19 @@ release tag.
 
 ## Unreleased
 
+### Added — DIA-NN 2.x `report.parquet` input
+
+The tool now reads the main report of DIA-NN 2.x directly. It has the same rows as the older
+`report.tsv` but is parquet and names runs in `Run`, without a path or extension. If no run
+in the report is in the concentration map, the tool stops and says why. Rows are not
+filtered on q-value, the same as for `report.tsv`. Results from other inputs do not change.
+
 ### Added — step-by-step walkthrough in `llms.txt`
 
 A section that an LLM can follow to take a user from a DIA-NN report to figures of merit:
-what to ask first, converting a `report.parquet`, a concentration map template made from
-the run names in the report, the command, removing the matrix species after the fit, and
-how to read the result. Documentation only; no code change.
+what to ask first, which DIA-NN report to use, a concentration map template made from
+the run names in the report, the command, keeping the diluted species after the fit, and
+how to read the result.
 
 ### Added — `llms.txt` (matrix-matched_calcurves#32)
 

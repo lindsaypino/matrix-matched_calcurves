@@ -99,6 +99,53 @@ def test_diann_pr_matrix_reads_back_to_the_wide_frame(calc, tmp_path, capsys):
     pd.testing.assert_frame_equal(df, expected, check_exact=True)
 
 
+def _diann_2_report(path):
+    """one_protein.csv as a DIA-NN 2.x report.parquet: long, runs named without an
+    extension, 32-bit quantities, no row for a zero or missing cell."""
+    long = _wide().melt(id_vars="Peptide", var_name="Run", value_name="Precursor.Quantity")
+    long = long[long["Precursor.Quantity"].notna() & (long["Precursor.Quantity"] != 0)]
+    long["Run"] = long["Run"].map(lambda f: os.path.splitext(f)[0])
+    long["Precursor.Quantity"] = long["Precursor.Quantity"].astype("float32")
+    long["Precursor.Id"] = "(UniMod:1)" + long["Peptide"] + str(CHARGE)
+    long["Q.Value"] = 0.04  # must not be filtered
+    long.drop(columns="Peptide").to_parquet(path, index=False)
+
+
+def test_diann_parquet_reads_back_to_the_wide_frame(calc, tmp_path, capsys):
+    """DIA-NN 2.x report.parquet: long, binary, runs in "Run" rather than "File.Name"."""
+    path = tmp_path / "report.parquet"
+    _diann_2_report(path)
+    conc_map = pd.read_csv(CONC_MAP)
+    conc_map["filename"] = conc_map["filename"].map(lambda f: os.path.splitext(f)[0])
+    map_path = tmp_path / "map.csv"
+    conc_map.to_csv(map_path, index=False)
+
+    df = calc.read_input(str(path), str(map_path))[COLS]
+
+    assert "report.parquet" in capsys.readouterr().out
+    assert df["area"].dtype == "float64"
+    expected = _expected(calc, lambda p: "(UniMod1)%s%d" % (p, CHARGE))
+    # n_detected counts reported rows, so it is lower here than in the wide file
+    cols = ["peptide", "curvepoint", "area"]
+    pd.testing.assert_frame_equal(df[cols], expected[cols], rtol=1e-6)
+    assert (df["n_detected"] <= expected["n_detected"]).all()
+
+
+def test_diann_parquet_with_extensions_in_the_map_stops_with_a_reason(calc, tmp_path):
+    """A map made for report.tsv lists file extensions; none of its runs would match."""
+    path = tmp_path / "report.parquet"
+    _diann_2_report(path)
+    with pytest.raises(ValueError, match="without a path or file extension"):
+        calc.read_input(str(path), CONC_MAP)
+
+
+def test_other_parquet_is_not_recognized(calc, tmp_path):
+    path = tmp_path / "other.parquet"
+    pd.DataFrame({"a": [1]}).to_parquet(path)
+    with pytest.raises(ValueError, match="not recognized"):
+        calc.read_input(str(path), CONC_MAP)
+
+
 @pytest.mark.parametrize("cam_tag", ["[Carbamidomethyl (C)]", "[+57.0214635]"],
                          ids=["named_mod", "mass_mod"])
 def test_spectronaut_output_reads_back_to_the_wide_frame(calc, tmp_path, capsys, cam_tag):

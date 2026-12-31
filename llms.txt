@@ -19,11 +19,12 @@ This file is a guide for LLM agents and other tools. To help a user with their o
 1. `curve_data`: a search-engine report. The format is detected from the header line:
    - EncyclopeDIA `*.elib.peptides.txt` (has `numFragments`): peptides as rows, runs as columns.
    - Skyline export, comma-separated (has `Peptide Sequence`, `File Name`, `Total Area Fragment`).
-   - DIA-NN `diann_report.tsv` (has `Stripped.Sequence` and `Precursor.Quantity`): the recommended DIA-NN input.
+   - DIA-NN `diann_report.tsv` (has `Stripped.Sequence` and `Precursor.Quantity`): the recommended input from DIA-NN 1.x.
+   - DIA-NN `report.parquet` (recognized as parquet, not from a header; has `Precursor.Id`, `Run` and `Precursor.Quantity`): the main report of DIA-NN 2.x.
    - DIA-NN `*.pr_matrix.tsv` (has `Stripped.Sequence`, no `Precursor.Quantity`): works, but prints a warning; prefer the report.
    - Spectronaut (has `PEP.StrippedSequence`).
    Any other header stops the run with "Input filetype not recognized".
-2. `filename_concentration_map`: a CSV with the columns `filename` and `concentration`, one row per run. `filename` must match the run name exactly as the report writes it (the column header in a wide report, the `File Name` / `File.Name` value in a long one). Runs not in the map are ignored. Rows with a blank concentration are skipped with a warning.
+2. `filename_concentration_map`: a CSV with the columns `filename` and `concentration`, one row per run. `filename` must match the run name exactly as the report writes it (the column header in a wide report, the `File Name` / `File.Name` / `Run` value in a long one). Runs not in the map are ignored. Rows with a blank concentration are skipped with a warning.
 
 Peptide names in the output: EncyclopeDIA and Skyline keep the sequence as written. DIA-NN uses the precursor (`Precursor.Id`, or `Modified.Sequence` + `_` + charge for `pr_matrix`) with colons removed from UniMod tags. Spectronaut uses `SEQUENCE_charge` from `EG.PrecursorId`.
 
@@ -66,20 +67,20 @@ Rows are written as each peptide finishes, so a stopped run leaves partial resul
 
 - `bin/calculate-loq_2021diann.py` is a frozen copy of the 2021 method for benchmarking only. It needs its pinned environment (`requirements-2021.txt` / `Dockerfile.benchmark`), and its LOQs change with the peptide set and order. Do not use it for new analyses.
 - `legacy/` holds retired scripts (`loq_by_cv.py`). They are not maintained or tested.
-- Do not filter a long-format report (DIA-NN `diann_report.tsv`, Skyline) before the run. Keeping only a few peptides, or dropping empty values, can remove every row of a run. The tool then treats that level as never measured instead of filling it with zero, and LOD and LOQ change with no warning. Check `n_curvepoints` against the number of levels in the map.
+- Do not filter a long-format report (DIA-NN `diann_report.tsv` or `report.parquet`, Skyline) before the run. Keeping only a few peptides, or dropping empty values, can remove every row of a run. The tool then treats that level as never measured instead of filling it with zero, and LOD and LOQ change with no warning. Check `n_curvepoints` against the number of levels in the map.
 - A wrong or partial concentration map gives no error for the unmapped runs; they are silently left out. Check that the map covers every run.
 
 ## Guide a user through their own data
 
-Use this section when a user asks for help with their own calibration curve. It is written for a DIA-NN report of a two-species curve (for example human diluted into yeast). For other inputs, skip the DIA-NN steps and start from the map. If you can run commands, run each step and show the result before the next one. If you cannot, give the user one step at a time and ask for the output.
+Use this section when a user asks for help with their own calibration curve. It is written for a DIA-NN report of a two-species curve (one species diluted into another, in either direction). For other inputs, skip the DIA-NN steps and start from the map. If you can run commands, run each step and show the result before the next one. If you cannot, give the user one step at a time and ask for the output.
 
 ### Ask first
 
 Do not guess these from the file names. Propose what you see in the names, and have the user confirm it.
 
 - Which software made the report, and which version?
-- What was diluted (the analyte, for example human), and into what (the matrix, for example yeast)?
-- What concentration is each run, and in which unit? Fractions (1, 0.7, ... 0) and amounts both work; the limits come out in the same unit.
+- Which species was diluted (the analyte: the one the user wants curves for), and into which background (the matrix)? Do not assume human in yeast. A user may want the yeast curves.
+- What concentration is each run, and in which unit? Always the concentration of the analyte, not of the matrix. Fractions (1, 0.7, ... 0) and amounts both work; the limits come out in the same unit.
 - Which runs are the zero level (matrix only)? They belong in the map with concentration `0`. Instrument blanks and wash runs are not curve points: leave them out.
 - Were all runs searched together, against a FASTA with both species? Separate searches per level can miss peptides or levels for reasons that are not the sample.
 
@@ -96,26 +97,9 @@ python bin/calculate-loq.py data/one_protein.csv data/filename2samplegroup_map.c
 
 The last line is a test on the sample data. It must write `figuresofmerit.csv` with 27 rows before you go on. The current script does not need an old numpy or lmfit; only the 2021 script does.
 
-### 2. Get a DIA-NN report the tool can read
+### 2. Find the right DIA-NN report
 
-Input is the main long-format report, not a matrix. DIA-NN 1.x writes it as `.tsv` (`report.tsv`, or `diann_report.tsv` from quantms). DIA-NN 2.x writes `report.parquet`, which the tool cannot read, so convert it. This step also keeps only the columns that are needed, which cuts memory a lot on a large report. It keeps every row.
-
-```python
-# prepare_report.py
-import sys
-import pandas as pd
-
-source, out = sys.argv[1:]
-columns = ["File.Name", "Precursor.Id", "Stripped.Sequence", "Protein.Names", "Precursor.Quantity"]
-if source.endswith(".parquet"):
-    report = pd.read_parquet(source, columns=["Run"] + columns[1:]).rename(columns={"Run": "File.Name"})
-else:
-    report = pd.read_csv(source, sep="\t", usecols=columns)
-report[columns].to_csv(out, sep="\t", index=False)
-print(len(report), "rows,", report["File.Name"].nunique(), "runs,", report["Precursor.Id"].nunique(), "precursors")
-```
-
-`python prepare_report.py report.tsv report_slim.tsv`
+Use the main long-format report, not a matrix, and give it to the tool as DIA-NN wrote it. DIA-NN 1.x writes `report.tsv` (`diann_report.tsv` from quantms). DIA-NN 2.x writes `report.parquet`. The steps below use `report.tsv`; put `report.parquet` in its place if that is what the user has.
 
 The tool applies no q-value filter. DIA-NN 1.x reports are normally at 1% precursor FDR already, but the DIA-NN 2.x default for the main report is 5%. Ask which cutoff the user searched with. A stricter cutoff is best set in DIA-NN (`--qvalue 0.01`). If rows are filtered afterwards instead, do the run check in step 5.
 
@@ -129,12 +113,16 @@ import sys
 import pandas as pd
 
 report, out = sys.argv[1:]
-runs = pd.read_csv(report, sep="\t", usecols=["File.Name"])["File.Name"].drop_duplicates().sort_values()
+if report.endswith(".parquet"):
+    runs = pd.read_parquet(report, columns=["Run"])["Run"]
+else:
+    runs = pd.read_csv(report, sep="\t", usecols=["File.Name"])["File.Name"]
+runs = runs.drop_duplicates().sort_values()
 pd.DataFrame({"filename": runs, "concentration": ""}).to_csv(out, index=False)
 print(len(runs), "runs written to", out)
 ```
 
-`python make_map_template.py report_slim.tsv concentration_map.csv`
+`python make_map_template.py report.tsv concentration_map.csv`
 
 A filled map looks like this, with one row per run and replicates sharing a concentration:
 
@@ -146,39 +134,47 @@ curve_B_R1.d,0.7
 curve_N_R1.d,0
 ```
 
-Leave `concentration` blank, or delete the row, for a run that is not a curve point. The tool lists the blank ones in a warning.
+Leave `concentration` blank, or delete the row, for a run that is not a curve point. The tool lists the blank ones in a warning. Run names from a `report.parquet` have no file extension, so a map made for a `report.tsv` does not fit it.
 
 ### 4. Run it
 
 ```bash
 mkdir results
-python bin/calculate-loq.py report_slim.tsv concentration_map.csv --plot n --output_path results
+python bin/calculate-loq.py report.tsv concentration_map.csv --plot n --output_path results
 ```
 
 The defaults are the settings used for the replicated DIA-NN curves in the paper: `--model auto`, 20% CV, 100 bootstraps, 2 noise points, 2 saturation points, 3 detections. Tell the user before starting that a full report takes hours, and write to a local disk: a synced folder such as Google Drive can fail with `OSError: [Errno 22]`.
 
-### 5. Remove the matrix species, after the fit
+### 5. Keep the analyte species, after the fit
 
-The yeast is what the human is diluted into, so its "limits" mean nothing here. Remove it from the results, not from the report. The rows for yeast are also what proves that a run was measured: at the low levels there may be no human row at all, and a report without yeast can then lose the zero level (see Pitfalls).
+The map gives the concentration of the analyte, so the limits are only meaningful for analyte peptides. Keep those from the results, and do not filter the report. The rows for the matrix species are also what proves that a run was measured: at the low levels there may be no analyte row at all, and a report without the matrix can then lose the zero level (see Pitfalls). Skip this step if the matrix was not in the search FASTA.
 
 ```python
-# keep_analyte.py
+# keep_species.py
 import sys
 import pandas as pd
 
-report_file, map_file, fom_file, matrix, out = sys.argv[1:]   # matrix: UniProt suffix, e.g. YEAST
-report = pd.read_csv(report_file, sep="\t")
+report_file, map_file, fom_file, species, out = sys.argv[1:]   # species: the UniProt suffix to keep
+columns = ["Precursor.Id", "Protein.Names"]
+if report_file.endswith(".parquet"):
+    report = pd.read_parquet(report_file, columns=["Run"] + columns).rename(columns={"Run": "File.Name"})
+else:
+    report = pd.read_csv(report_file, sep="\t", usecols=["File.Name"] + columns)
 curve = pd.read_csv(map_file).dropna(subset=["concentration"])
 missing = set(curve["filename"]) - set(report["File.Name"])
 print("mapped runs that are not in the report (must be 0):", len(missing), sorted(missing)[:3])
 
+# ALBU_HUMAN;ALBU_BOVIN -> BOVIN;HUMAN
+found = report.drop_duplicates("Precursor.Id").set_index("Precursor.Id")["Protein.Names"].fillna("")
+found = found.map(lambda names: ";".join(sorted({n.rsplit("_", 1)[-1] for n in names.split(";")})))
+found.index = found.index.str.replace(":", "")                 # the tool removes ":" from names
+print("species in the report:", found.value_counts().head(8).to_dict())
+
 fom = pd.read_csv(fom_file)
-names = report["Precursor.Id"].str.replace(":", "")            # the tool removes ":" from names
-from_matrix = report["Protein.Names"].fillna("").str.contains("_" + matrix, regex=False)
-kept = fom[~fom["peptide"].isin(names[from_matrix])]
+kept = fom[fom["peptide"].map(found) == species]               # only this species, not shared
 kept.to_csv(out, index=False)
 
-print(len(fom), "precursors fit,", len(kept), "kept")
+print(len(fom), "precursors fit,", len(kept), "kept for", species)
 print("levels in the map:", curve["concentration"].nunique(),
       "| levels fit:", sorted(kept["n_curvepoints"].unique().tolist()))
 for limit in ("LOD", "LOQ", "ULOQ"):
@@ -187,11 +183,15 @@ for limit in ("LOD", "LOQ", "ULOQ"):
 print(kept["notes"].fillna("(finite LOD and LOQ)").str.split(":").str[0].value_counts().to_string())
 ```
 
-`python keep_analyte.py report_slim.tsv concentration_map.csv results/figuresofmerit.csv YEAST results/human_only.csv`
+`python keep_species.py report.tsv concentration_map.csv results/figuresofmerit.csv SPECIES results/analyte_only.csv`
 
-Stop and fix the input if a mapped run is missing or if the levels fit are not the levels in the map. `Protein.Names` must hold UniProt names such as `ALBU_HUMAN`; if it is empty, use `Protein.Ids` with the FASTA. A sequence that occurs in both species gets matrix signal at every level. DIA-NN does not always list both proteins, so for a careful comparison also remove precursors whose sequence is in the matrix FASTA (count I and L as the same). Contaminants such as trypsin are kept unless you remove them.
+Replace `SPECIES` with the UniProt suffix of the analyte the user named, for example `HUMAN`, `YEAST`, `MOUSE` or `ECOLI`. The script prints the suffixes it finds in the report; check that the one you use is there.
 
-Removing yeast from the report before the fit is faster, and gave identical limits for the Ultra and Ultra II curves in Figure 2B. It is safe only if every mapped run still has at least one row afterwards; check that first.
+Stop and fix the input if a mapped run is missing or if the levels fit are not the levels in the map. `Protein.Names` must hold UniProt names such as `ALBU_HUMAN`; if it is empty, use `Protein.Ids` with the FASTA. The script drops precursors that DIA-NN assigns to more than one species, and contaminants of other species. DIA-NN does not always list every matching protein, so for a careful comparison also remove precursors whose sequence is in the matrix FASTA (count I and L as the same): they get matrix signal at every level.
+
+Removing the matrix species from the report before the fit is faster, and gave identical limits for the Ultra and Ultra II curves in Figure 2B. It is safe only if every mapped run still has at least one row afterwards; check that first.
+
+If the two species were mixed to a constant total, the other species has a curve in the same report too. It needs its own map, with its own concentrations (for fractions, 1 minus the first map), and its own run. Check that map first: a series that goes low for one species often has few low levels for the other, so its limits may not be determined.
 
 ### 6. Explain the result
 
@@ -199,11 +199,11 @@ Removing yeast from the report before the fit is faster, and gave identical limi
 - Between the LOQ and the ULOQ (or the top of the curve), a change in signal can be read as a change in amount. Between the LOD and the LOQ, a peptide is detected but not precise enough. Above a ULOQ the curve is flat, so fold changes there come out too small.
 - No ULOQ means no plateau was found within the levels measured. It does not prove the top of the curve is linear.
 - To look at some peptides, rerun with `--plot y` into a new folder, on a report cut to those peptides plus enough matrix precursors that every run keeps a row. The limits will be the same as in the full run.
-- For methods sections, record the commit (`git rev-parse HEAD`), the full command, the search software version and FASTA, and that the matrix was removed after the fit.
+- For methods sections, record the commit (`git rev-parse HEAD`), the full command, the search software version and FASTA, and which species was kept after the fit.
 
 ### Worked example: Figure 2 of the paper
 
-The figure code is in [2026_calcurve_paper](https://github.com/lindsaypino/2026_calcurve_paper). Its [concentration maps](https://github.com/lindsaypino/2026_calcurve_paper/tree/master/data/maps) are filled-in examples of step 3 (14 levels x 3 replicates, human in yeast), and [fom_provenance.md](https://github.com/lindsaypino/2026_calcurve_paper/blob/master/docs/fom_provenance.md) lists the input, map, settings and tool commit for each table. Figure 2A and 2B follow the steps above, then also drop shared and contaminant sequences. The DIA-NN reports are not in either repository.
+The figure code is in [2026_calcurve_paper](https://github.com/lindsaypino/2026_calcurve_paper). Its [concentration maps](https://github.com/lindsaypino/2026_calcurve_paper/tree/master/data/maps) are filled-in examples of step 3 (14 levels x 3 replicates), and [fom_provenance.md](https://github.com/lindsaypino/2026_calcurve_paper/blob/master/docs/fom_provenance.md) lists the input, map, settings and tool commit for each table. There human is the analyte and yeast the matrix. Figure 2A and 2B follow the steps above with `HUMAN`, then also drop shared and contaminant sequences. The DIA-NN reports are not in either repository.
 
 ## Docs
 

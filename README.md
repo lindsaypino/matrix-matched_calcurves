@@ -23,11 +23,11 @@ LOQ; curves that stay linear at the top are fit with the bilinear
 
 A short guide for LLM agents and other tools, in the [llms.txt](https://llmstxt.org)
 format, is in [`llms.txt`](llms.txt). It includes a step-by-step walkthrough for a DIA-NN
-report: make the concentration map, run the tool, and remove the matrix species. To use it,
+report: make the concentration map, run the tool, and keep the species you diluted. To use it,
 give the file to the LLM of your choice and ask, for example:
 
 > Read https://raw.githubusercontent.com/lindsaypino/matrix-matched_calcurves/master/llms.txt
-> and help me run it on my DIA-NN report. My curve is human diluted into yeast.
+> and help me run it on my DIA-NN report. My curve is [species] diluted into [species].
 
 
 **INPUT REQUIREMENTS.**
@@ -37,7 +37,9 @@ engines. The filetype is auto-detected from the header:
   - EncyclopeDIA `*.elib.peptides.txt` (peptides as rows, runs as columns)
   - Skyline `*.csv` custom export (must include `Peptide Sequence`,
   `File Name`, and `Total Area Fragment`)
-  - DIA-NN `diann_report.tsv` (recommended DIA-NN input)
+  - DIA-NN `diann_report.tsv` (recommended DIA-NN input for DIA-NN 1.x)
+  - DIA-NN `report.parquet` (the main report of DIA-NN 2.x; the map must name runs as its
+  `Run` column does, without a file extension)
   - DIA-NN `*.pr_matrix.tsv` (supported, but the tool will warn and
   recommend `diann_report.tsv` instead)
   - Spectronaut export (with `PEP.StrippedSequence`)
@@ -46,7 +48,7 @@ engines. The filetype is auto-detected from the header:
   experiment gives the same answer whichever report it came from:
 
   - **Dense.** Each peptide spans every measured run. Long-format reports (DIA-NN
-  `diann_report.tsv`, and Skyline exports that omit undetected peptides) carry a
+  `diann_report.tsv` and `report.parquet`, and Skyline exports that omit undetected peptides) carry a
   row only where the peptide was identified; the runs it dropped out of are filled
   in as zero areas, which is what the wide-format matrices already contain. This
   keeps the noise plateau the LOD is fit from.
