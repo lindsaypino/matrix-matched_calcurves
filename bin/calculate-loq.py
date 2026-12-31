@@ -1,6 +1,7 @@
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 import pandas as pd
+import math
 import os
 import re
 import sys
@@ -12,6 +13,7 @@ from tqdm import tqdm
 import argparse
 from lmfit import Minimizer, Parameters
 from lmfit.models import LinearModel
+from scipy.optimize import leastsq
 
 DEFAULT_MIN_LINEAR_POINTS = 1
 DEFAULT_MIN_NOISE_POINTS = 2
@@ -373,18 +375,55 @@ def associate_multiplier(df, multiplier_file):
 
     return multiplied_df
 
-# makes an educated guess for better "fit_by_lmfit_yang" starting parameters
-def linregress(data):
-    x = data["curvepoint"]
-    y = data["area"]
-    w = data["weight"]
+# Every bootstrap replicate is two small least-squares fits, and lmfit spends nearly all
+# of their time on its own bookkeeping (parameter copies, constraint expressions, error
+# bars) rather than on the arithmetic. _leastsq_direct hands the same problem straight to
+# the solver lmfit uses, with the options lmfit passes it, so the solver takes the same
+# steps to the same answer, bit for bit (tests/test_fast_fit.py checks this).
+_LMFIT_LEASTSQ_OPTIONS = dict(full_output=1, ftol=1.5e-8, xtol=1.5e-8, gtol=0.0,
+                              epsfcn=1.e-10, factor=100)
 
+
+class _UseLmfit(Exception):
+    """The direct fit hit a case that lmfit handles itself; redo the fit with lmfit."""
+
+
+def _leastsq_direct(resid, start):
+    """Minimize resid from start; raises _UseLmfit unless the fit converged normally."""
+    def checked(v):
+        r = resid(v)
+        if not np.isfinite(r).all():
+            raise _UseLmfit
+        return r
+
+    # stop well short of lmfit's own evaluation limit (2000 per parameter, plus one)
+    out = leastsq(checked, start, maxfev=1000 * (len(start) + 1), **_LMFIT_LEASTSQ_OPTIONS)
+    if out[-1] not in (1, 2, 3, 4):
+        raise _UseLmfit
+    return out[0]
+
+
+def _linregress_lmfit(x, y, w):
     model = LinearModel()
 
     pars = model.guess(y, x=x)
     result = model.fit(y, pars, x=x, weights=w)
 
     return result.params["slope"].value, result.params["intercept"].value
+
+
+# makes an educated guess for better "fit_by_lmfit_yang" starting parameters
+def linregress(x, y, w):
+    def resid(v):
+        slope, intercept = v.tolist()
+        return (y - (slope * x + intercept)) * w
+
+    try:
+        with np.errstate(all='ignore'):
+            slope, intercept = _leastsq_direct(resid, np.polyfit(x, y, 1)).tolist()
+        return slope, intercept
+    except _UseLmfit:
+        return _linregress_lmfit(x, y, w)
 
 
 # residual for the unified segmented model. The bilinear (noise + linear) models
@@ -401,22 +440,20 @@ def _unified_resid(params, x, data, weight):
 
 # seth's improved initialization for the noise + linear (bilinear) model
 def _initialize_params_auto(x, y, weights):
-    subsetdf = pd.DataFrame({"curvepoint": pd.to_numeric(x), "area": y, "weight": weights})
+    x, y, weights = (np.asarray(v, dtype=float) for v in (x, y, weights))
 
-    # Initial guess for where noise is
-    curvepoints = list(sorted(subsetdf["curvepoint"].unique()))
-    noise_mask = subsetdf["curvepoint"].apply(lambda v: v in curvepoints[:2])
-
-    noise_intercept = np.mean(subsetdf["area"][noise_mask])
+    # Initial guess for where noise is: the lowest two curve points
+    noise_mask = np.isin(x, np.unique(x)[:2])
+    noise_intercept = np.mean(y[noise_mask])
 
     # Use linear regression above intersection
-    reg_data = subsetdf[~noise_mask]
+    reg = ~noise_mask
     # A bootstrap resample can land entirely in the lowest two curve points,
     # leaving no points above the noise region to regress. Fall back to the full
     # resample so the linear guess stays defined (np.polyfit needs a non-empty x).
-    if len(reg_data) < 2:
-        reg_data = subsetdf
-    linear_slope, linear_intercept = linregress(reg_data)
+    if np.count_nonzero(reg) < 2:
+        reg = np.ones(len(x), dtype=bool)
+    linear_slope, linear_intercept = linregress(x[reg], y[reg], weights[reg])
 
     # if the noise intercept is lower than the linear intercept, increase it to the linear
     if noise_intercept <= linear_intercept:
@@ -451,29 +488,39 @@ def _initialize_params_legacy(x, y):
     return linear_slope, linear_intercept, noise_intercept
 
 
-# fit a single concrete model. 'piecewise'/'bilinear' fit a noise plateau + linear
-# segment; 'trilinear' adds a high-signal saturation plateau (to capture the ULOQ).
-# The returned result's params always expose a, b, c (noise/low plateau) and
-# c_high (saturation ceiling; +inf for the bilinear models).
-def _fit_one_model(x, y, weights, model):
-    params = Parameters()
-
+# starting values for one concrete model: slope, intercept, the height of the noise plateau
+# above the intercept and, for 'trilinear' only (else None), of the ceiling above the noise
+def _starting_values(x, y, weights, model):
     if model == 'piecewise':
         initial_a, initial_b, initial_c = _initialize_params_legacy(x, y)
     else:  # 'bilinear' and 'trilinear' both use seth's improved initialization
         initial_a, initial_b, initial_c = _initialize_params_auto(x, y, weights)
 
-    params.add('a', value=initial_a, min=0.0, vary=True)  # slope signal
-    params.add('b', value=initial_b, vary=True)  # intercept signal
-    params.add('c_minus_b', value=(initial_c - initial_b), min=0.0, vary=True)
-    params.add('c', expr='b + c_minus_b')  # noise/low plateau
-
+    init_chigh_minus_c = None
     if model == 'trilinear':
         # initialize the saturation ceiling from the mean of the top two points
         mean_y = pd.DataFrame({'x': np.asarray(x, float), 'y': np.asarray(y, float)}) \
             .groupby('x')['y'].mean().sort_index()
         chigh0 = float(mean_y.iloc[-2:].mean())
         init_chigh_minus_c = max(chigh0 - initial_c, np.finfo(float).eps)
+
+    return initial_a, initial_b, initial_c - initial_b, init_chigh_minus_c
+
+
+# fit a single concrete model. 'piecewise'/'bilinear' fit a noise plateau + linear
+# segment; 'trilinear' adds a high-signal saturation plateau (to capture the ULOQ).
+# The returned result's params always expose a, b, c (noise/low plateau) and
+# c_high (saturation ceiling; +inf for the bilinear models).
+def _fit_one_model(x, y, weights, model):
+    params = Parameters()
+    initial_a, initial_b, init_c_minus_b, init_chigh_minus_c = _starting_values(x, y, weights, model)
+
+    params.add('a', value=initial_a, min=0.0, vary=True)  # slope signal
+    params.add('b', value=initial_b, vary=True)  # intercept signal
+    params.add('c_minus_b', value=init_c_minus_b, min=0.0, vary=True)
+    params.add('c', expr='b + c_minus_b')  # noise/low plateau
+
+    if model == 'trilinear':
         params.add('chigh_minus_c', value=init_chigh_minus_c, min=0.0, vary=True)
         params.add('c_high', expr='c + chigh_minus_c')  # saturation ceiling > noise
     else:
@@ -481,6 +528,59 @@ def _fit_one_model(x, y, weights, model):
 
     minner = Minimizer(_unified_resid, params, fcn_args=(x, y, weights))
     return minner.minimize(), minner
+
+
+# lmfit keeps a parameter with min=0 non-negative by fitting an unbounded stand-in for it
+# (the MINUIT transform). These are lmfit's two directions of that for a minimum of zero.
+def _to_unbounded(value):
+    return np.sqrt((max(value, 0.0) + 1.0) ** 2 - 1)
+
+
+def _from_unbounded(v):
+    return -1.0 + math.sqrt(v * v + 1)
+
+
+def _fit_params_direct(x, y, weights, model):
+    """Same fit as _fit_one_model without lmfit's overhead, returning only (a, b, c, c_high).
+
+    Used for the bootstrap replicates, which need nothing else from the fit. model must be
+    a concrete model, not 'auto'.
+    """
+    a0, b0, c_minus_b0, chigh_minus_c0 = _starting_values(x, y, weights, model)
+    start = [_to_unbounded(a0), b0, _to_unbounded(c_minus_b0)]
+    trilinear = model == 'trilinear'
+    if trilinear:
+        start.append(_to_unbounded(chigh_minus_c0))
+
+    def unpack(v):
+        v = v.tolist()
+        b = v[1]
+        c = b + _from_unbounded(v[2])
+        return _from_unbounded(v[0]), b, c, (c + _from_unbounded(v[3]) if trilinear else np.inf)
+
+    def resid(v):
+        a, b, c, c_high = unpack(v)
+        model_vals = np.maximum(a * x + b, c)
+        if trilinear:
+            model_vals = np.minimum(model_vals, c_high)
+        return (model_vals - y) * weights
+
+    try:
+        with np.errstate(all='ignore'):
+            return unpack(_leastsq_direct(resid, start))
+    except _UseLmfit:
+        params = _fit_one_model(x, y, weights, model)[0].params
+        return tuple(params[name].value for name in ('a', 'b', 'c', 'c_high'))
+
+
+# always compute weights. 1/sqrt(x) is a proportional-error model; the cap of
+# 1000 is a floor-guard, not a derived value -- it keeps the x=0 (blank) point
+# finite rather than +inf. It gives blanks ~1e6x the squared leverage of a
+# top-of-curve point, but results barely depend on it: changing 1000 -> 100
+# moves the typical LOD by 0.49% (max 2.65%). See
+# 2026_calcurve_paper/docs/fit_weighting_note.md.
+def _fit_weights(x):
+    return np.minimum(1.0 / (np.sqrt(x) + np.finfo(float).eps), 1000)
 
 
 # yang's solve for the segmented fit using lmfit Minimize function.
@@ -492,13 +592,7 @@ def fit_by_lmfit_yang(x, y, model, min_saturation_points=None):
     if min_saturation_points is None:
         min_saturation_points = DEFAULT_MIN_SATURATION_POINTS
 
-    # always compute weights. 1/sqrt(x) is a proportional-error model; the cap of
-    # 1000 is a floor-guard, not a derived value -- it keeps the x=0 (blank) point
-    # finite rather than +inf. It gives blanks ~1e6x the squared leverage of a
-    # top-of-curve point, but results barely depend on it: changing 1000 -> 100
-    # moves the typical LOD by 0.49% (max 2.65%). See
-    # 2026_calcurve_paper/docs/fit_weighting_note.md.
-    weights = np.minimum(1.0 / (np.sqrt(x) + np.finfo(float).eps), 1000)
+    weights = _fit_weights(x)
 
     if model in ('piecewise', 'bilinear', 'trilinear'):
         return _fit_one_model(x, y, weights, model)
@@ -737,27 +831,21 @@ def calculate_uloq(slope_linear, intercept_linear, c_high, df, std_mult, min_sat
 # can lose a whole level. Stratified, wild and Bayesian resampling were tested against a
 # simulated truth and understated the uncertainty by 10-20%; stratified also gives a CV of
 # zero on a curve with one run per level. See 2026_calcurve_paper/docs/loq_note.md.
-def _bootstrap_once(df, new_x, seed, model="auto"):
+def _bootstrap_once(x, y, new_x, seed, model):
     rng = np.random.default_rng(np.random.SeedSequence(seed))
     while True:
-        resampled_df = df.sample(n=len(df), replace=True, random_state=rng)
-        if resampled_df['area'].nunique() > 1:
+        rows = rng.choice(len(y), size=len(y), replace=True)  # the draw DataFrame.sample makes
+        boot_x, boot_y = x[rows], y[rows]
+        if (boot_y != boot_y[0]).any():
             break
 
-    boot_x = np.array(resampled_df['curvepoint'], dtype=float)
-    boot_y = np.array(resampled_df['area'], dtype=float)
-    fit_result, mini_result = fit_by_lmfit_yang(boot_x, boot_y, model)
-
-    a = fit_result.params['a'].value
-    b = fit_result.params['b'].value
-    c = fit_result.params['c'].value
-    c_high = fit_result.params['c_high'].value if 'c_high' in fit_result.params else np.inf
+    a, b, c, c_high = _fit_params_direct(boot_x, boot_y, _fit_weights(boot_x), model)
 
     return np.minimum(np.maximum(new_x * a + b, c), c_high)
 
 
 # determine prediction interval by bootstrapping
-def bootstrap_many(df, new_x, num_bootreps=100, model="auto"):
+def bootstrap_many(df, new_x, num_bootreps=100, model="bilinear"):
 
     if df.empty or np.isnan(new_x).any():
         boot_summary = pd.DataFrame(columns=['boot_x', 'count', 'mean', 'std', 'min',
@@ -765,7 +853,9 @@ def bootstrap_many(df, new_x, num_bootreps=100, model="auto"):
 
     else:
         # Bootstrap the data (e.g. resample the data with replacement), eval prediction (new_y) at each new_x
-        rows = [_bootstrap_once(df, new_x, i, model) for i in range(num_bootreps)]
+        x = df['curvepoint'].to_numpy(dtype=float)
+        y = df['area'].to_numpy(dtype=float)
+        rows = [_bootstrap_once(x, y, new_x, i, model) for i in range(num_bootreps)]
 
         # reshape the bootstrap results: rows=replicates, columns=x-grid points
         mat = np.vstack(rows)   # shape (num_bootreps, len(new_x))
