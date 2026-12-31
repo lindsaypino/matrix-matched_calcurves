@@ -59,7 +59,7 @@ One row per peptide. A peptide whose fit fails still gets a row. Columns:
   - `fit_underdetermined`, `fit_singular`, `fit_error: <detail>`: the fit failed; the full message is on stderr.
   For a fit that completes, the code comes from the first step that stops: the detection gate, then the LOD, then the LOQ readout.
 
-`ULOQ` is non-finite for most peptides, because most curves get a bilinear fit (no saturation plateau). Use `n_curvepoints` to tell "no saturation" from "too few levels to test for it".
+`ULOQ` is non-finite for most peptides, because most curves get a bilinear fit (no saturation plateau). With `--model auto`, a ULOQ needs at least 5 levels, with at least 2 of them and no more than half in the plateau. Use `n_curvepoints` to tell "no saturation" from "too few levels to test for it".
 
 Rows are written as each peptide finishes, so a stopped run leaves partial results.
 

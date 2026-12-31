@@ -733,6 +733,10 @@ def calculate_uloq(slope_linear, intercept_linear, c_high, df, std_mult, min_sat
 
 # Module-level function so it can be referenced by bootstrap_many.
 # Uses a per-replicate SeedSequence for thread-safe, reproducible resampling.
+# Case resampling (rows drawn across the whole curve) is deliberate, although a replicate
+# can lose a whole level. Stratified, wild and Bayesian resampling were tested against a
+# simulated truth and understated the uncertainty by 10-20%; stratified also gives a CV of
+# zero on a curve with one run per level. See 2026_calcurve_paper/docs/loq_note.md.
 def _bootstrap_once(df, new_x, seed, model="auto"):
     rng = np.random.default_rng(np.random.SeedSequence(seed))
     while True:
