@@ -9,6 +9,14 @@ release tag.
 
 ## Unreleased
 
+### Changed — faster bootstrap, same results
+
+The bootstrap refits now call the least-squares solver directly instead of going through
+lmfit. It is the same solver with the same starting values and settings, so LOD, LOQ, ULOQ
+and every other output column are unchanged. The 212-precursor example report
+(`--plot n --n_threads 1`) goes from 68 s to 9 s. The main fit for each peptide still uses
+lmfit, and so does any bootstrap replicate where the direct fit does not converge.
+
 ### Added — DIA-NN 2.x `report.parquet` input
 
 The tool now reads the main report of DIA-NN 2.x directly. It has the same rows as the older
