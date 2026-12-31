@@ -22,7 +22,12 @@ LOQ; curves that stay linear at the top are fit with the bilinear
 (noise + linear) model and have no ULOQ.
 
 A short guide for LLM agents and other tools, in the [llms.txt](https://llmstxt.org)
-format, is in [`llms.txt`](llms.txt).
+format, is in [`llms.txt`](llms.txt). It includes a step-by-step walkthrough for a DIA-NN
+report: make the concentration map, run the tool, and remove the matrix species. To use it,
+give the file to the LLM of your choice and ask, for example:
+
+> Read https://raw.githubusercontent.com/lindsaypino/matrix-matched_calcurves/master/llms.txt
+> and help me run it on my DIA-NN report. My curve is human diluted into yeast.
 
 
 **INPUT REQUIREMENTS.**

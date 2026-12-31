@@ -9,6 +9,13 @@ release tag.
 
 ## Unreleased
 
+### Added — step-by-step walkthrough in `llms.txt`
+
+A section that an LLM can follow to take a user from a DIA-NN report to figures of merit:
+what to ask first, converting a `report.parquet`, a concentration map template made from
+the run names in the report, the command, removing the matrix species after the fit, and
+how to read the result. Documentation only; no code change.
+
 ### Added — `llms.txt` (matrix-matched_calcurves#32)
 
 A short guide at the repository root for LLM agents and other tools, in the
