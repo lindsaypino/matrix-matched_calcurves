@@ -224,5 +224,5 @@ For all of Figure 2, the code is in [2026_calcurve_paper](https://github.com/lin
 
 ## Optional
 
-- [Tests](https://github.com/lindsaypino/matrix-matched_calcurves/tree/master/tests): `python -m pytest tests --benchmark-disable` (needs `pytest` and `pytest-benchmark`; about 7 minutes).
+- [Tests](https://github.com/lindsaypino/matrix-matched_calcurves/tree/master/tests): `python -m pytest tests --benchmark-disable` (needs `pytest` and `pytest-benchmark`; about 4 minutes).
 - [legacy/README.md](https://github.com/lindsaypino/matrix-matched_calcurves/blob/master/legacy/README.md): why retired scripts were retired.

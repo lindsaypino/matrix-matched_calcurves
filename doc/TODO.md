@@ -1,13 +1,17 @@
 # TODO
 
 Open questions about `calculate-loq`, plus settled decisions recorded so they are not
-reopened. Last checked against the code and the issue tracker 2026-12-29.
+reopened. Last checked against the code and the issue tracker 2026-12-31.
 
 ## Open
 
-- **Small real example files for each input format.** matrix-matched_calcurves#40. Only
-  EncyclopeDIA has one; the other reader tests build their input from
-  `data/one_protein.csv`.
+- **Small real example files for each input format.** matrix-matched_calcurves#40.
+  EncyclopeDIA (`data/one_protein.csv`) and the DIA-NN 1.x report
+  (`data/example_diann_report.tsv`) have one. The Skyline, Spectronaut and DIA-NN
+  `pr_matrix` tests still build their input from `data/one_protein.csv`.
+- **DIA-NN 2.x `report.parquet` on a real report.** The reader follows the DIA-NN
+  documentation and was tested on 1.8.1 data saved as parquet, not on a report written by
+  DIA-NN 2.x.
 - **`std_sat` in `calculate_uloq`.** The ULOQ is backed off by the plateau's standard
   deviation, so a noisier plateau gives a lower ULOQ. Not measured on the paper's
   datasets. Details in `2026_calcurve_paper/docs/diagnostics.md`.
@@ -23,56 +27,20 @@ Closed in matrix-matched_calcurves#38. The column holds a closed set of codes (#
 
 ## Settled: how the LOQ is read off the CV curve
 
-Decided and implemented in matrix-matched_calcurves#23 (`6a017bb`, closes #21): a
-design-matched grid (geometric for log-spaced dilutions), an interpolated crossing, and
-an explicit `loq_no_crossing` outcome. See the CHANGELOG entry for the effect on the
-sample dataset. The analysis that led to the decision is kept below.
+Decided and implemented in matrix-matched_calcurves#23 (`6a017bb`, closes #21). The LOQ is
+the interpolated point where the bootstrap CV crosses the threshold, on a grid matched to
+the dilution design (geometric for log-spaced, uniform for linear). A CV that never crosses
+is reported as `loq_no_crossing`.
 
-Two changes to `calculate_loq` would alter reported LOQ values. Nothing else on this
-page does, so these are the only items that need settling before figures of merit are
-regenerated for publication. They are coupled and should be decided together.
+Before this, the LOQ was the lowest point under the threshold on a uniform 100-point grid.
+That was too coarse at the low end of a log-spaced series, and it returned a value even when
+the CV never crossed.
 
-**1. Grid spacing.** The bootstrap CV is read on `np.linspace(LOD, max_x, 100)` -- a
-uniform grid -- while the dilution series is log-spaced. The two disagree at exactly
-the end where the LOQ lives. On `data/one_protein.csv`, for 16 of 26 peptides with a
-finite LOD the *first* grid point above the LOD already steps over at least one
-measured level; `VVEILQNR` steps over 4 of the 12 levels above its LOD.
-
-**2. The crossing rule.** The LOQ is the lowest grid *point* whose CV is under
-threshold, so when the CV never exceeds the threshold the rule silently returns the
-lowest value the grid can express -- a number that looks like a measured LOQ but is
-`LOD + one grid step`. There is no way for the output to say "the CV never got that
-bad in the measured range".
-
-Both were scored against a simulated ground truth, so the true LOQ was known:
-
-- A log grid roughly halves the bias of genuine crossings versus the uniform grid
-  (+56% vs +93%) and cuts the dependence on the arbitrary point count from a median
-  15.9% to 2.6%. Reading only at measured levels is *worse* than either (+111%) --
-  8-11 points above the LOD is too coarse to locate the crossing.
-- In a scenario where the truth has no crossing at all, the current rule reports an
-  LOQ in **100%** of experiments on every grid, and the fabricated value is itself a
-  grid artifact: it halves from 0.0154 to 0.0078 when the grid goes from 100 to 400
-  points. An interpolated crossing with an explicit no-crossing outcome fabricates in
-  0-1%.
-- The cost of the explicit outcome is silence: where a crossing really does exist it
-  declines to report for 22% of experiments on a log grid, 34% on a uniform one.
-
-Things to weigh:
-
-- **This changes published numbers.** Both the values and, for some peptides, whether
-  an LOQ is reported at all.
-- **An explicit outcome is a schema question**, and overlaps the `notes` decision
-  (#38) -- "no crossing in range" needs somewhere to live.
-- **Even the best combination is not accurate.** Log spacing plus interpolation plus
-  an explicit outcome still leaves the LOQ biased about +50% high with an
-  interquartile range near 100% of its own value across replicate experiments. These
-  changes remove artifacts; they do not make the LOQ a precise number. What limits it
-  is the design.
-
-Full numbers, caveats and reproduction recipes are in
-`2026_calcurve_paper/docs/loq_grid_and_resampling_note.md`; the figure is
-`SUPP_loq_readout` from `figures/supp_loq_readout.py` in that repo.
+The change removes grid artifacts; it does not make the LOQ precise. In simulation it was
+still about 50% high, and it declined to report in 22% of the experiments that had a true
+LOQ. The evidence, the limits of the evidence, and the effect on the paper's datasets are in
+[`loq_note.md`](https://github.com/lindsaypino/2026_calcurve_paper/blob/master/docs/loq_note.md).
+See the CHANGELOG for the effect on the sample dataset.
 
 ## Settled: do not change the bootstrap resampling scheme
 
@@ -84,8 +52,8 @@ and Bayesian resampling were all implemented and evaluated as replacements.
 
 Scored against a simulated ground truth, where the real sampling variability is known,
 case resampling is the **best calibrated of the four**: bootstrap CV divided by true CV
-was 0.96-0.97 across two error models, against 0.80 stratified, 0.86 wild and 0.85
-Bayesian. The alternatives all *understate* uncertainty by 15-20%, which would report
+was 0.96-0.97 across two error models, against 0.80-0.81 stratified, 0.86-0.90 wild and
+0.85-0.88 Bayesian. The alternatives all *understate* uncertainty by 10-20%, which would report
 the assay as more precise than it is. The likely mechanism is small-sample bootstrap
 bias -- with 3 replicates per level, within-stratum resampling cannot express the true
 variance.

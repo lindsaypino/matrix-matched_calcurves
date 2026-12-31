@@ -223,8 +223,8 @@ with a full traceback.
 
 **EXAMPLE.**
 
-```python
-python bin\calculate-loq.py data\one_protein.csv data\filename2samplegroup_map.csv --multiplier_file data\multiplier_file.csv
+```bash
+python bin/calculate-loq.py data/one_protein.csv data/filename2samplegroup_map.csv --multiplier_file data/multiplier_file.csv
 ```
 
 A DIA-NN example, a small piece of the human-in-yeast timsTOF Ultra curve in the paper, is
@@ -241,7 +241,7 @@ To build with Docker: `docker build -t matrix-matched_calcurves:latest .`
 To run:
 
 ```bash
-docker run --rm --user $(id -u):$(id -g) -v `pwd`:`pwd` -w `pwd` matrix-matched_calcurves:latest <curve_data> <filename_concentraion_map>
+docker run --rm --user $(id -u):$(id -g) -v `pwd`:`pwd` -w `pwd` matrix-matched_calcurves:latest <curve_data> <filename_concentration_map>
 ```
 
 **BENCHMARK.**

@@ -165,11 +165,12 @@ handling, piecewise edge cases, refactors) are in the git history.
   high-signal saturation plateau (trilinear fit selected by AIC) and reports a ULOQ when
   one is found.
 - **Deterministic bootstrap.** The 2020 method resampled with `df.sample(replace=True)`
-  and no seed, so results depended on global RNG state. The current tool seeds every
+  from one global RNG, seeded once per run, so an LOQ depended on which peptides ran before
+  it. The current tool seeds every
   bootstrap replicate from its own `SeedSequence`, so output is reproducible and
   independent of the worker-process count.
 - **Input handling.** The current reader auto-detects EncyclopeDIA `.elib.peptides.txt`,
-  Skyline exports, DIA-NN `diann_report.tsv`, DIA-NN `.pr_matrix.tsv`, and Spectronaut;
+  Skyline exports, DIA-NN `diann_report.tsv`, `report.parquet` and `.pr_matrix.tsv`, and Spectronaut;
   it fills runs a peptide dropped out of with zero areas (keeping the noise plateau
   dense) and sorts rows canonically by `(curvepoint, area)` so the LOQ no longer depends
   on the order the reader emitted rows.
